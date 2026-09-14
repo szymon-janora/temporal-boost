@@ -1,3 +1,4 @@
+import json
 import math
 import os
 from datetime import timedelta
@@ -6,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from temporal_boost.temporal import config
+from temporalio.service import TLSConfig
 
 
 class TestConfigUtilityFunctions:
@@ -49,6 +51,31 @@ class TestConfigUtilityFunctions:
     def test_get_env_float_missing(self):
         with patch.dict(os.environ, {}, clear=True):
             assert math.isclose(config.get_env_float("NONEXISTENT", default=2.71), 2.71)
+
+    def test_get_env_tls_config_true_values(self):
+        true_values = ["true", "True", "TRUE", "1", "yes", "Yes", "YES"]
+        for value in true_values:
+            with patch.dict(os.environ, {"TEST_VAR": value}, clear=False):
+                assert config.get_env_tls_config("TEST_VAR", default=False) is True
+
+    def test_get_env_tls_config_false_values(self):
+        false_values = ["false", "False", "FALSE", "0", "no", "No", "NO"]
+        for value in false_values:
+            with patch.dict(os.environ, {"TEST_VAR": value}, clear=False):
+                assert config.get_env_tls_config("TEST_VAR", default=True) is False
+
+    def test_get_env_tls_config_anything_values(self):
+        with patch.dict(os.environ, {"TEST_VAR": "anything"}, clear=False):
+            assert config.get_env_tls_config("TEST_VAR", default=False) is False
+
+    def test_get_env_tls_config_json_value(self):
+        json_str_value = json.dumps({"client_cert": "cert.crt", "client_private_key": "key.key",
+                                     "server_root_ca_cert": "root_ca.pem"})
+        with patch.dict(os.environ, {"TEST_VAR": json_str_value}, clear=False):
+            assert config.get_env_tls_config("TEST_VAR", default=False) == TLSConfig(client_cert="cert.crt",
+                                                                                     client_private_key="key.key",
+                                                                                     server_root_ca_cert="root_ca.pem")
+
 
     def test_config_constants_exist(self):
         assert hasattr(config, "TARGET_HOST")

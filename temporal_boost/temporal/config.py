@@ -1,5 +1,8 @@
+import json
 import os
 from datetime import timedelta
+
+from temporalio.service import TLSConfig
 
 
 def get_env_bool(name: str, *, default: bool = False) -> bool:
@@ -20,10 +23,32 @@ def get_env_float(name: str, default: float) -> float:
         return default
 
 
+def get_env_tls_config(name: str, default: bool | None) -> bool | TLSConfig | None:
+    json_str = os.getenv(name, None)
+    if json_str is None:
+        return default
+    try:
+        json_obj = json.loads(json_str)
+        if isinstance(json_obj, bool):
+            return json_obj
+        elif isinstance(json_obj, int):
+            return bool(json_obj)
+        else:
+            return TLSConfig(**json_obj)
+    except (ValueError, TypeError):
+        json_str_lower = json_str.lower()
+        if json_str_lower in ("true", "yes"):
+            return True
+        elif json_str_lower in ("false", "no"):
+            return False
+        else:
+            return default
+
+
 # Client configuration
 TARGET_HOST: str = os.getenv("TEMPORAL_TARGET_HOST", "localhost:7233")
 CLIENT_NAMESPACE: str = os.getenv("TEMPORAL_NAMESPACE", "default")
-CLIENT_TLS: bool = get_env_bool("TEMPORAL_TLS", default=False)
+CLIENT_TLS: bool | TLSConfig | None = get_env_tls_config("TEMPORAL_TLS", default=False)
 CLIENT_API_KEY: str | None = os.getenv("TEMPORAL_API_KEY", None)
 CLIENT_IDENTITY: str | None = os.getenv("TEMPORAL_IDENTITY", None)
 USE_PYDANTIC_DATA_CONVERTER: bool = get_env_bool("TEMPORAL_USE_PYDANTIC_DATA_CONVERTER", default=False)
