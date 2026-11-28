@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Any
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.runtime import Runtime
+from temporalio.envconfig import ClientConfig
 
 from temporal_boost.temporal import config
 
@@ -68,12 +69,15 @@ class TemporalClientBuilder:
         if self._data_converter:
             self._client_kwargs["data_converter"] = self._data_converter
 
-        return await Client.connect(
+        self._client_kwargs.update(dict(
             target_host=self._target_host,
             namespace=self._namespace,
             api_key=self._api_key,
             tls=self._tls,
             identity=self._identity,
             runtime=self._runtime,
-            **self._client_kwargs,
-        )
+        ))
+
+        self._client_kwargs.update(ClientConfig.load_client_connect_config())
+
+        return await Client.connect(**self._client_kwargs)
