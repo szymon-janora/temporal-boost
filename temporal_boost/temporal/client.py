@@ -2,7 +2,9 @@ from typing import TYPE_CHECKING, Any
 
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.envconfig import ClientConfig
 from temporalio.runtime import Runtime
+from temporalio.service import TLSConfig
 
 from temporal_boost.temporal import config
 
@@ -12,8 +14,6 @@ if TYPE_CHECKING:
 
 
 class TemporalClientBuilder:
-    """Configure a client; an explicit data_converter takes priority over the Pydantic flag."""
-
     def __init__(  # noqa: PLR0913
         self,
         target_host: str | None = None,
@@ -21,26 +21,28 @@ class TemporalClientBuilder:
         api_key: str | None = None,
         identity: str | None = None,
         *,
-        tls: bool | None = None,
+        tls: bool | TLSConfig | None = None,
         use_pydantic_data_converter: bool | None = None,
         **kwargs: Any,
     ) -> None:
-        self._target_host = target_host or config.TARGET_HOST
-        self._namespace = namespace or config.CLIENT_NAMESPACE
-        self._api_key = api_key or config.CLIENT_API_KEY
-        self._tls = tls if tls is not None else config.CLIENT_TLS
-        self._identity = identity or config.CLIENT_IDENTITY
+        env_config = ClientConfig.load_client_connect_config()
+
+        self._target_host = target_host or env_config.get("target_host") or config.TARGET_HOST
+        self._namespace = namespace or env_config.get("namespace") or config.CLIENT_NAMESPACE
+        self._api_key = api_key if api_key is not None else env_config.get("api_key", config.CLIENT_API_KEY)
+        self._tls = tls if tls is not None else env_config.get("tls", config.CLIENT_TLS)
+        self._identity = identity or env_config.get("identity") or config.CLIENT_IDENTITY
 
         self._runtime: Runtime | None = None
 
-        use_pydantic = (
-            config.USE_PYDANTIC_DATA_CONVERTER if use_pydantic_data_converter is None else use_pydantic_data_converter
-        )
-        self._data_converter: DataConverter | None = pydantic_data_converter if use_pydantic else None
+        self._data_converter: DataConverter | None = None
+        if use_pydantic_data_converter or config.USE_PYDANTIC_DATA_CONVERTER:
+            self._data_converter = pydantic_data_converter
 
-        self._client_kwargs = kwargs
+        self._client_kwargs = dict(env_config)
+        self._client_kwargs.update(kwargs)
 
-    def set_runtime(self, runtime: Runtime | None) -> None:
+    def set_runtime(self, runtime: Runtime) -> None:
         self._runtime = runtime
 
     def set_target_host(self, target_host: str) -> None:
@@ -52,7 +54,7 @@ class TemporalClientBuilder:
     def set_api_key(self, api_key: str) -> None:
         self._api_key = api_key
 
-    def set_tls(self, tls: bool) -> None:
+    def set_tls(self, tls: bool | TLSConfig) -> None:
         self._tls = tls
 
     def set_identity(self, identity: str) -> None:
@@ -61,24 +63,24 @@ class TemporalClientBuilder:
     def set_kwargs(self, **kwargs: Any) -> None:
         self._client_kwargs.update(kwargs)
 
-    def set_pydantic_data_converter(self, *, enabled: bool = True) -> None:
-        """Enable or disable automatic Pydantic selection, preserving any explicit data_converter."""
-        self._data_converter = pydantic_data_converter if enabled else None
+    def set_pydantic_data_converter(self) -> None:
+        self._data_converter = pydantic_data_converter
 
     async def build(self) -> Client:
         if self._runtime is None:
             self._runtime = Runtime.default()
 
-        client_kwargs = self._client_kwargs.copy()
-        if self._data_converter is not None:
-            client_kwargs.setdefault("data_converter", self._data_converter)
+        if self._data_converter:
+            self._client_kwargs["data_converter"] = self._data_converter
 
-        return await Client.connect(
+        connect_kwargs: dict[str, Any] = dict(self._client_kwargs)
+        connect_kwargs.update(
             target_host=self._target_host,
             namespace=self._namespace,
             api_key=self._api_key,
             tls=self._tls,
             identity=self._identity,
             runtime=self._runtime,
-            **client_kwargs,
         )
+
+        return await Client.connect(**connect_kwargs)

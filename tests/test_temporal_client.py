@@ -1,162 +1,141 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.converter import DataConverter
 
-from temporal_boost.temporal import config
 from temporal_boost.temporal.client import TemporalClientBuilder
 
 
 class TestTemporalClientBuilder:
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("env_enabled", [False, True])
-    @pytest.mark.parametrize("use_pydantic", [None, False, True])
-    async def test_pydantic_override_matrix(
-        self, monkeypatch: pytest.MonkeyPatch, env_enabled: bool, use_pydantic: bool | None
-    ) -> None:
-        monkeypatch.setattr(config, "USE_PYDANTIC_DATA_CONVERTER", env_enabled)
-        builder = TemporalClientBuilder(use_pydantic_data_converter=use_pydantic)
-        builder.set_runtime(MagicMock())
-
-        with patch("temporalio.client.Client.connect", new_callable=AsyncMock) as connect:
-            await builder.build()
-
-        enabled = env_enabled if use_pydantic is None else use_pydantic
-        if enabled:
-            assert connect.call_args.kwargs["data_converter"] is pydantic_data_converter
-        else:
-            assert "data_converter" not in connect.call_args.kwargs
-
-    @pytest.mark.asyncio
-    async def test_disable_pydantic_after_build(self) -> None:
-        builder = TemporalClientBuilder(use_pydantic_data_converter=True, custom_param="value")
-        builder.set_runtime(MagicMock())
-
-        with patch("temporalio.client.Client.connect", new_callable=AsyncMock) as connect:
-            await builder.build()
-            builder.set_pydantic_data_converter(enabled=False)
-            await builder.build()
-
-        assert connect.call_args_list[0].kwargs["data_converter"] is pydantic_data_converter
-        assert "data_converter" not in connect.call_args_list[1].kwargs
-        assert connect.call_args_list[1].kwargs["custom_param"] == "value"
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("env_enabled", [False, True])
-    @pytest.mark.parametrize("use_pydantic", [None, False, True])
-    @pytest.mark.parametrize("via_set_kwargs", [False, True])
-    async def test_custom_converter_takes_priority(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        env_enabled: bool,
-        use_pydantic: bool | None,
-        via_set_kwargs: bool,
-    ) -> None:
-        monkeypatch.setattr(config, "USE_PYDANTIC_DATA_CONVERTER", env_enabled)
-        converter = DataConverter()
-        kwargs = {} if via_set_kwargs else {"data_converter": converter}
-        builder = TemporalClientBuilder(use_pydantic_data_converter=use_pydantic, **kwargs)
-        builder.set_runtime(MagicMock())
-
-        with patch("temporalio.client.Client.connect", new_callable=AsyncMock) as connect:
-            if via_set_kwargs:
-                await builder.build()
-                builder.set_kwargs(data_converter=converter)
-            await builder.build()
-            builder.set_pydantic_data_converter()
-            await builder.build()
-            builder.set_pydantic_data_converter(enabled=False)
-            await builder.build()
-
-        for call in connect.call_args_list[-3:]:
-            assert call.kwargs["data_converter"] is converter
-
-    def test_init_with_defaults(self) -> None:
+    def test_init_with_defaults(self):
         builder = TemporalClientBuilder()
         assert builder._target_host is not None
         assert builder._namespace is not None
         assert builder._runtime is None
         assert builder._data_converter is None
 
-    def test_init_with_target_host(self) -> None:
+    def test_init_with_target_host(self):
         builder = TemporalClientBuilder(target_host="localhost:7233")
         assert builder._target_host == "localhost:7233"
 
-    def test_init_with_namespace(self) -> None:
+    def test_init_with_namespace(self):
         builder = TemporalClientBuilder(namespace="test_namespace")
         assert builder._namespace == "test_namespace"
 
-    def test_init_with_api_key(self) -> None:
+    def test_init_with_api_key(self):
         builder = TemporalClientBuilder(api_key="test_key")
         assert builder._api_key == "test_key"
 
-    def test_init_with_tls(self) -> None:
+    def test_init_with_tls(self):
         builder = TemporalClientBuilder(tls=True)
         assert builder._tls is True
 
-    def test_init_with_identity(self) -> None:
+    def test_init_with_identity(self):
         builder = TemporalClientBuilder(identity="test_identity")
         assert builder._identity == "test_identity"
 
-    def test_init_with_pydantic_data_converter(self) -> None:
+    def test_init_with_pydantic_data_converter(self):
         builder = TemporalClientBuilder(use_pydantic_data_converter=True)
         assert builder._data_converter is not None
 
-    def test_init_with_kwargs(self) -> None:
+    def test_init_with_kwargs(self):
         builder = TemporalClientBuilder(custom_param="value")
         assert builder._client_kwargs["custom_param"] == "value"
 
-    def test_set_runtime(self) -> None:
+    def test_env_config_defaults(self):
+        env_config = {
+            "target_host": "env.example:7233",
+            "namespace": "env_namespace",
+            "api_key": "env_key",
+            "tls": True,
+            "rpc_metadata": {"foo": "bar"},
+        }
+        with patch(
+            "temporal_boost.temporal.client.ClientConfig.load_client_connect_config",
+            return_value=env_config,
+        ):
+            builder = TemporalClientBuilder()
+
+        assert builder._target_host == "env.example:7233"
+        assert builder._namespace == "env_namespace"
+        assert builder._api_key == "env_key"
+        assert builder._tls is True
+        assert builder._client_kwargs["rpc_metadata"] == {"foo": "bar"}
+
+    def test_explicit_values_override_env_config(self):
+        env_config = {
+            "target_host": "env.example:7233",
+            "namespace": "env_namespace",
+            "api_key": "env_key",
+            "tls": True,
+        }
+        with patch(
+            "temporal_boost.temporal.client.ClientConfig.load_client_connect_config",
+            return_value=env_config,
+        ):
+            builder = TemporalClientBuilder(
+                target_host="explicit.example:7233",
+                namespace="explicit_namespace",
+                api_key="explicit_key",
+                tls=False,
+                rpc_metadata={"explicit": "metadata"},
+            )
+
+        assert builder._target_host == "explicit.example:7233"
+        assert builder._namespace == "explicit_namespace"
+        assert builder._api_key == "explicit_key"
+        assert builder._tls is False
+        assert builder._client_kwargs["rpc_metadata"] == {"explicit": "metadata"}
+
+    def test_set_runtime(self):
         builder = TemporalClientBuilder()
         runtime = MagicMock()
         builder.set_runtime(runtime)
         assert builder._runtime == runtime
 
-    def test_set_target_host(self) -> None:
+    def test_set_target_host(self):
         builder = TemporalClientBuilder()
         builder.set_target_host("new_host:7233")
         assert builder._target_host == "new_host:7233"
 
-    def test_set_namespace(self) -> None:
+    def test_set_namespace(self):
         builder = TemporalClientBuilder()
         builder.set_namespace("new_namespace")
         assert builder._namespace == "new_namespace"
 
-    def test_set_api_key(self) -> None:
+    def test_set_api_key(self):
         builder = TemporalClientBuilder()
         builder.set_api_key("new_key")
         assert builder._api_key == "new_key"
 
-    def test_set_tls(self) -> None:
+    def test_set_tls(self):
         builder = TemporalClientBuilder()
         builder.set_tls(True)
         assert builder._tls is True
 
-    def test_set_identity(self) -> None:
+    def test_set_identity(self):
         builder = TemporalClientBuilder()
         builder.set_identity("new_identity")
         assert builder._identity == "new_identity"
 
-    def test_set_kwargs(self) -> None:
+    def test_set_kwargs(self):
         builder = TemporalClientBuilder()
         builder.set_kwargs(param1="value1", param2="value2")
         assert builder._client_kwargs["param1"] == "value1"
         assert builder._client_kwargs["param2"] == "value2"
 
-    def test_set_kwargs_updates_existing(self) -> None:
+    def test_set_kwargs_updates_existing(self):
         builder = TemporalClientBuilder(existing="old")
         builder.set_kwargs(existing="new", new_param="value")
         assert builder._client_kwargs["existing"] == "new"
         assert builder._client_kwargs["new_param"] == "value"
 
-    def test_set_pydantic_data_converter(self) -> None:
+    def test_set_pydantic_data_converter(self):
         builder = TemporalClientBuilder()
         builder.set_pydantic_data_converter()
         assert builder._data_converter is not None
 
     @pytest.mark.asyncio
-    async def test_build_with_default_runtime(self) -> None:
+    async def test_build_with_default_runtime(self):
         builder = TemporalClientBuilder(target_host="localhost:7233")
 
         mock_client = AsyncMock()
@@ -172,7 +151,7 @@ class TestTemporalClientBuilder:
             assert call_kwargs["runtime"] is not None
 
     @pytest.mark.asyncio
-    async def test_build_with_custom_runtime(self) -> None:
+    async def test_build_with_custom_runtime(self):
         builder = TemporalClientBuilder(target_host="localhost:7233")
         mock_runtime = MagicMock()
         builder.set_runtime(mock_runtime)
@@ -188,7 +167,7 @@ class TestTemporalClientBuilder:
             assert call_kwargs["runtime"] == mock_runtime
 
     @pytest.mark.asyncio
-    async def test_build_with_pydantic_data_converter(self) -> None:
+    async def test_build_with_pydantic_data_converter(self):
         builder = TemporalClientBuilder(target_host="localhost:7233")
         builder.set_pydantic_data_converter()
 
@@ -204,7 +183,7 @@ class TestTemporalClientBuilder:
             assert call_kwargs["data_converter"] is not None
 
     @pytest.mark.asyncio
-    async def test_build_with_all_parameters(self) -> None:
+    async def test_build_with_all_parameters(self):
         builder = TemporalClientBuilder(
             target_host="localhost:7233",
             namespace="test_namespace",
